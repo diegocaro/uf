@@ -9,7 +9,14 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from uf.scraper import get_uf_data, keep_last_months, merge_uf_data, save_to_json
+from uf import scraper
+from uf.scraper import (
+    get_uf_data,
+    keep_last_months,
+    merge_uf_data,
+    save_to_json,
+    transform_uf_table,
+)
 
 
 @pytest.fixture
@@ -36,6 +43,51 @@ def test_get_uf_data_from_local_file(html_raw_path: Path):
     # Verificar que las fechas tienen el formato correcto (YYYY-MM-DD)
     fecha_pattern = r"^\d{4}-\d{2}-\d{2}$"
     assert df["fecha"].str.match(fecha_pattern).all()
+
+
+def test_transform_uf_table_ignores_unnamed_columns():
+    """
+    El sitio dejó la columna de selección sin encabezado ("Unnamed: 0");
+    solo deben procesarse las columnas con forma de fecha.
+    """
+    table = pd.DataFrame(
+        {
+            "Unnamed: 0": [float("nan"), float("nan")],
+            "Serie": ["Unidad de fomento (UF)", "Indice de valor promedio (IVP)"],
+            "02.Ene.2027": ["41.702,64", "43.075,00"],
+            "01.Ene.2027": ["41.694,59", "43.070,03"],
+        }
+    )
+
+    df = transform_uf_table(table)
+
+    assert df.to_dict(orient="records") == [
+        {"fecha": "2027-01-01", "valor": 41694.59},
+        {"fecha": "2027-01-02", "valor": 41702.64},
+    ]
+
+
+def test_get_recent_uf_data_also_fetches_previous_year(monkeypatch):
+    """
+    Si el sitio ya muestra el año nuevo, también se pide el año anterior
+    para no perder el resto de diciembre.
+    """
+    pages = {
+        None: pd.DataFrame({"fecha": ["2027-01-01"], "valor": [41694.59]}),
+        2026: pd.DataFrame({"fecha": ["2026-12-31"], "valor": [41686.54]}),
+    }
+    requested = []
+
+    def fake_get_uf_data(url, year=None):
+        requested.append(year)
+        return pages[year]
+
+    monkeypatch.setattr(scraper, "get_uf_data", fake_get_uf_data)
+
+    df = scraper.get_recent_uf_data("http://test")
+
+    assert requested == [None, 2026]
+    assert df["fecha"].tolist() == ["2026-12-31", "2027-01-01"]
 
 
 def test_save_to_json():
