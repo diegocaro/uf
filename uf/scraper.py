@@ -13,7 +13,10 @@ import pandas as pd
 
 DEFAULT_URL = "https://si3.bcentral.cl/Siete/ES/Siete/Cuadro/CAP_PRECIOS/MN_CAP_PRECIOS/UF_IVP_DIARIO/UF_IVP_DIARIO"
 
-DATE_COLUMN_RE = re.compile(r"^\d{1,2}\.[A-Za-z]{3}\.\d{4}$")
+# Meses de historial que se guardan en el JSON (5 años).
+KEEP_MONTHS = 60
+
+DATE_COLUMN_RE =re.compile(r"^\d{1,2}\.[A-Za-z]{3}\.\d{4}$")
 
 
 logging.basicConfig(level=logging.INFO)
@@ -146,7 +149,7 @@ def retrieve_data(output_path: Path):
     existing = load_existing_data(output_path)
     new = get_recent_uf_data()
     merged = merge_uf_data(existing, new)
-    merged = keep_last_months(merged, months=12)
+    merged = keep_last_months(merged, months=KEEP_MONTHS)
     save_to_json(merged, DEFAULT_URL, output_path)
 
 
