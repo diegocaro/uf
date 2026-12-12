@@ -5,12 +5,15 @@ Utiliza pandas para extraer los datos de las tablas HTML.
 
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 
 DEFAULT_URL = "https://si3.bcentral.cl/Siete/ES/Siete/Cuadro/CAP_PRECIOS/MN_CAP_PRECIOS/UF_IVP_DIARIO/UF_IVP_DIARIO"
+
+DATE_COLUMN_RE = re.compile(r"^\d{1,2}\.[A-Za-z]{3}\.\d{4}$")
 
 
 logging.basicConfig(level=logging.INFO)
@@ -58,7 +61,9 @@ def transform_uf_table(table: pd.DataFrame) -> pd.DataFrame:
     if uf_table.empty:  # type: ignore
         return pd.DataFrame(columns=["fecha", "valor"])
 
-    date_cols = [col for col in uf_table.columns if col not in ["Serie", "Sel."]]
+    # Solo columnas con forma de fecha (DD.MMM.YYYY); el resto ("Serie",
+    # "Sel.", "Unnamed: 0", etc.) cambia según el sitio y se ignora.
+    date_cols = [col for col in uf_table.columns if DATE_COLUMN_RE.match(str(col))]
     df = uf_table[date_cols].T.reset_index()
     df.columns = ["fecha", "valor"]
 
@@ -68,7 +73,9 @@ def transform_uf_table(table: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values("fecha", ignore_index=True)
 
 
-def get_uf_data(url: str = DEFAULT_URL) -> pd.DataFrame:
+def get_uf_data(url: str = DEFAULT_URL, year: int | None = None) -> pd.DataFrame:
+    if year is not None:
+        url = f"{url}?cbFechaDiaria={year}"
     tables = [t for t in pd.read_html(url) if "Serie" in t.columns]  # type: ignore
 
     for table in tables:
@@ -77,6 +84,18 @@ def get_uf_data(url: str = DEFAULT_URL) -> pd.DataFrame:
             return df
 
     raise ValueError("No se encontró la tabla de UF en la página.")
+
+
+def get_recent_uf_data(url: str = DEFAULT_URL) -> pd.DataFrame:
+    """
+    Obtiene el año que el sitio muestra por defecto y también el año anterior.
+    Cuando se publican los valores de enero, el sitio solo muestra el año
+    nuevo y se perderían los días restantes de diciembre.
+    """
+    latest = get_uf_data(url)
+    previous_year = int(latest["fecha"].min()[:4]) - 1
+    previous = get_uf_data(url, year=previous_year)
+    return merge_uf_data(previous, latest)
 
 
 def load_existing_data(output_path: Path) -> pd.DataFrame:
@@ -125,7 +144,7 @@ def save_to_json(df: pd.DataFrame, source: str, output_path: Path) -> None:
 def retrieve_data(output_path: Path):
     """Obtiene datos de la UF, los combina con los existentes y los guarda en un archivo JSON."""
     existing = load_existing_data(output_path)
-    new = get_uf_data()
+    new = get_recent_uf_data()
     merged = merge_uf_data(existing, new)
     merged = keep_last_months(merged, months=12)
     save_to_json(merged, DEFAULT_URL, output_path)
